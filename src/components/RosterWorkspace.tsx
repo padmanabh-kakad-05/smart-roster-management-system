@@ -4,8 +4,16 @@ import { useEffect, useMemo, useState } from "react";
 import CellEditModal from "@/components/CellEditModal";
 import ConfigManager from "@/components/ConfigManager";
 import ConflictPanel from "@/components/ConflictPanel";
+import LoginScreen from "@/components/LoginScreen";
 import RosterGrid, { RosterViewMode } from "@/components/RosterGrid";
 import { createInitialWorkspaceData } from "@/data/seed";
+import {
+  AuthUser,
+  canAccessSetup,
+  canEditRosterCell,
+  canGenerateRoster,
+  canResolveConflicts,
+} from "@/lib/auth";
 import {
   exportRosterToCsv,
   generateMonthlyRoster,
@@ -17,6 +25,7 @@ import { RosterCell, WorkspaceData } from "@/types/roster";
 
 const STORAGE_KEY_DATA = "ops_roster_workspace_data_v1";
 const STORAGE_KEY_ROSTER = "ops_roster_cells_v1";
+const STORAGE_KEY_AUTH = "ops_roster_auth_session_v1";
 
 type MainSection = "ROSTER" | "CONFLICTS" | "SETUP";
 
@@ -29,6 +38,7 @@ const MONTH_OPTIONS = [
 
 export default function RosterWorkspace() {
   const [data, setData] = useState<WorkspaceData>(() => createInitialWorkspaceData());
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [year, setYear] = useState<number>(2026);
   const [month, setMonth] = useState<number>(12);
   const [strategy, setStrategy] = useState<GenerationStrategy>("COVERAGE_FIRST");
@@ -46,6 +56,16 @@ export default function RosterWorkspace() {
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       try {
+        const savedAuth = localStorage.getItem(STORAGE_KEY_AUTH);
+        if (savedAuth) {
+          const parsedUser = JSON.parse(savedAuth) as AuthUser;
+          setCurrentUser(parsedUser);
+          if (parsedUser.role === "POD_LEAD") {
+            setViewMode("POD");
+          } else if (parsedUser.role === "EMPLOYEE") {
+            setViewMode("EMPLOYEE");
+          }
+        }
         const savedData = localStorage.getItem(STORAGE_KEY_DATA);
         const savedRoster = localStorage.getItem(STORAGE_KEY_ROSTER);
         if (savedData) {
@@ -244,7 +264,56 @@ export default function RosterWorkspace() {
     setStatusBanner("Workspace reset to default 32-employee, 20-brand dataset.");
   };
 
+  const handleLogin = (user: AuthUser) => {
+    setCurrentUser(user);
+    try {
+      localStorage.setItem(STORAGE_KEY_AUTH, JSON.stringify(user));
+    } catch {
+      return;
+    }
+    setSection("ROSTER");
+    if (user.role === "POD_LEAD") {
+      setViewMode("POD");
+    } else if (user.role === "EMPLOYEE") {
+      setViewMode("EMPLOYEE");
+    } else {
+      setViewMode("COMPANY");
+    }
+  };
+
+  const handleLogout = () => {
+    setCurrentUser(null);
+    setEditingCell(null);
+    try {
+      localStorage.removeItem(STORAGE_KEY_AUTH);
+    } catch {
+      return;
+    }
+  };
+
+  const handleRequestEditCell = (cell: RosterCell) => {
+    if (!currentUser) return;
+    const targetEmp = data.employees.find((e) => e.id === cell.employeeId);
+    if (!targetEmp || !canEditRosterCell(currentUser, targetEmp.podId)) {
+      setStatusBanner(
+        `Access restricted: ${currentUser.role.replace("_", " ")} cannot edit ${
+          targetEmp?.name ?? "this employee"
+        }'s schedule.`
+      );
+      return;
+    }
+    setEditingCell(cell);
+  };
+
   const defaultSimDate = `${year}-${pad2(month)}-15`;
+
+  if (!currentUser) {
+    return <LoginScreen onLogin={handleLogin} />;
+  }
+
+  const allowGenerate = canGenerateRoster(currentUser);
+  const allowSetup = canAccessSetup(currentUser);
+  const allowConflicts = canResolveConflicts(currentUser);
 
   return (
     <div className="min-h-screen bg-[#faf8f4] text-[#1e293b]">
@@ -255,7 +324,8 @@ export default function RosterWorkspace() {
               Smart Roster Management System
             </h1>
             <p className="text-xs text-[#475569]">
-              D2C Operations Scheduling, Coverage Validation &amp; Change Management
+              Signed in as <strong>{currentUser.name}</strong> (
+              {currentUser.role.replace("_", " ")})
             </p>
           </div>
 
@@ -272,32 +342,36 @@ export default function RosterWorkspace() {
               ))}
             </select>
 
-            <select
-              value={strategy}
-              onChange={(e) =>
-                handleStrategyChange(e.target.value as GenerationStrategy)
-              }
-              className="rounded border border-[#e5dfd3] bg-white px-3 py-1.5 text-sm text-[#1e293b]"
-            >
-              <option value="COVERAGE_FIRST">Coverage First (Mandatory Rules)</option>
-              <option value="PREFERENCE_STRICT">Preference Strict (Test Gaps)</option>
-            </select>
+            {allowGenerate && (
+              <>
+                <select
+                  value={strategy}
+                  onChange={(e) =>
+                    handleStrategyChange(e.target.value as GenerationStrategy)
+                  }
+                  className="rounded border border-[#e5dfd3] bg-white px-3 py-1.5 text-sm text-[#1e293b]"
+                >
+                  <option value="COVERAGE_FIRST">Coverage First (Mandatory Rules)</option>
+                  <option value="PREFERENCE_STRICT">Preference Strict (Test Gaps)</option>
+                </select>
 
-            <button
-              type="button"
-              onClick={() => handleRegenerate()}
-              className="rounded bg-[#0284c7] px-3.5 py-1.5 text-sm font-medium text-white hover:bg-[#0369a1]"
-            >
-              Generate Roster
-            </button>
+                <button
+                  type="button"
+                  onClick={() => handleRegenerate()}
+                  className="rounded bg-[#0284c7] px-3.5 py-1.5 text-sm font-medium text-white hover:bg-[#0369a1]"
+                >
+                  Generate Roster
+                </button>
 
-            <button
-              type="button"
-              onClick={() => setShowCompare((v) => !v)}
-              className="rounded border border-[#0284c7] bg-white px-3 py-1.5 text-sm font-medium text-[#0284c7] hover:bg-[#e0f2fe]"
-            >
-              {showCompare ? "Hide Compare" : "Compare Plans"}
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCompare((v) => !v)}
+                  className="rounded border border-[#0284c7] bg-white px-3 py-1.5 text-sm font-medium text-[#0284c7] hover:bg-[#e0f2fe]"
+                >
+                  {showCompare ? "Hide Compare" : "Compare Plans"}
+                </button>
+              </>
+            )}
 
             <button
               type="button"
@@ -307,12 +381,22 @@ export default function RosterWorkspace() {
               Export CSV
             </button>
 
+            {allowSetup && (
+              <button
+                type="button"
+                onClick={handleResetDemo}
+                className="rounded border border-[#e5dfd3] bg-[#f3efe6] px-3 py-1.5 text-sm text-[#475569] hover:bg-[#e5dfd3]"
+              >
+                Reset Data
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={handleResetDemo}
-              className="rounded border border-[#e5dfd3] bg-[#f3efe6] px-3 py-1.5 text-sm text-[#475569] hover:bg-[#e5dfd3]"
+              onClick={handleLogout}
+              className="rounded border border-[#e5dfd3] bg-white px-3 py-1.5 text-sm font-medium text-[#0284c7] hover:bg-[#e0f2fe]"
             >
-              Reset Data
+              Sign Out
             </button>
           </div>
         </div>
@@ -417,53 +501,58 @@ export default function RosterWorkspace() {
           <div className="flex flex-wrap gap-2">
             {(
               [
-                { id: "ROSTER", label: "Roster Views" },
+                { id: "ROSTER", label: "Roster Views", visible: true },
                 {
                   id: "CONFLICTS",
                   label: `Conflicts & Changes (${validation.conflicts.length})`,
+                  visible: allowConflicts,
                 },
-                { id: "SETUP", label: "Team, Rules & Leaves" },
+                { id: "SETUP", label: "Team, Rules & Leaves", visible: allowSetup },
               ] as const
-            ).map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setSection(item.id)}
-                className={`rounded-md px-4 py-2 text-sm font-medium ${
-                  section === item.id
-                    ? "bg-[#0284c7] text-white"
-                    : "border border-[#e5dfd3] bg-white text-[#1e293b] hover:bg-[#f3efe6]"
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
+            )
+              .filter((item) => item.visible)
+              .map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setSection(item.id)}
+                  className={`rounded-md px-4 py-2 text-sm font-medium ${
+                    section === item.id
+                      ? "bg-[#0284c7] text-white"
+                      : "border border-[#e5dfd3] bg-white text-[#1e293b] hover:bg-[#f3efe6]"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
           </div>
 
           {section === "ROSTER" && (
             <div className="flex flex-wrap gap-1.5">
               {(
                 [
-                  { id: "COMPANY", label: "Company-wide" },
-                  { id: "POD", label: "Pod-wise" },
-                  { id: "BRAND", label: "Brand-wise" },
-                  { id: "PROCESS", label: "Process-wise" },
-                  { id: "EMPLOYEE", label: "Employee-wise" },
+                  { id: "COMPANY", label: "Company-wide", visible: currentUser.role !== "EMPLOYEE" },
+                  { id: "POD", label: "Pod-wise", visible: currentUser.role !== "EMPLOYEE" },
+                  { id: "BRAND", label: "Brand-wise", visible: currentUser.role !== "EMPLOYEE" },
+                  { id: "PROCESS", label: "Process-wise", visible: currentUser.role !== "EMPLOYEE" },
+                  { id: "EMPLOYEE", label: "Employee-wise", visible: true },
                 ] as const
-              ).map((v) => (
-                <button
-                  key={v.id}
-                  type="button"
-                  onClick={() => setViewMode(v.id)}
-                  className={`rounded px-3 py-1.5 text-xs font-medium ${
-                    viewMode === v.id
-                      ? "bg-[#e0f2fe] text-[#0369a1] ring-1 ring-[#0284c7]"
-                      : "border border-[#e5dfd3] bg-white text-[#475569] hover:bg-[#f3efe6]"
-                  }`}
-                >
-                  {v.label}
-                </button>
-              ))}
+              )
+                .filter((v) => v.visible)
+                .map((v) => (
+                  <button
+                    key={v.id}
+                    type="button"
+                    onClick={() => setViewMode(v.id)}
+                    className={`rounded px-3 py-1.5 text-xs font-medium ${
+                      viewMode === v.id
+                        ? "bg-[#e0f2fe] text-[#0369a1] ring-1 ring-[#0284c7]"
+                        : "border border-[#e5dfd3] bg-white text-[#475569] hover:bg-[#f3efe6]"
+                    }`}
+                  >
+                    {v.label}
+                  </button>
+                ))}
             </div>
           )}
         </div>
@@ -476,12 +565,12 @@ export default function RosterWorkspace() {
             year={year}
             month={month}
             viewMode={viewMode}
-            onEditCell={(cell) => setEditingCell(cell)}
-            onInspectGap={() => setSection("CONFLICTS")}
+            onEditCell={handleRequestEditCell}
+            onInspectGap={() => allowConflicts && setSection("CONFLICTS")}
           />
         )}
 
-        {section === "CONFLICTS" && (
+        {section === "CONFLICTS" && allowConflicts && (
           <ConflictPanel
             data={data}
             cells={cells}
@@ -492,7 +581,7 @@ export default function RosterWorkspace() {
           />
         )}
 
-        {section === "SETUP" && (
+        {section === "SETUP" && allowSetup && (
           <ConfigManager data={data} onUpdateData={handleUpdateData} />
         )}
       </main>

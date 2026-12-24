@@ -20,6 +20,16 @@ npm run dev
 
 Open `http://localhost:3000` in your browser. No database setup or paid API keys are required; workspace changes persist in `localStorage` with a one-click **Reset Data** option.
 
+## Authentication & Role-Based Authorization
+
+The app includes role-based login with three demo accounts:
+
+| Role | Email | Password | Permissions |
+| :--- | :--- | :--- | :--- |
+| **Operations Manager** | `ops@datastraw.local` | `OpsManager@2026` | Full access: generate rosters, compare plans, edit any schedule, resolve conflicts, and configure teams/rules/leaves. |
+| **Pod Lead (Pod Alpha)** | `aarav@datastraw.local` | `PodLead@2026` | Scoped access: view schedules, resolve conflicts, and edit schedules for Pod Alpha members. |
+| **Employee** | `priya@datastraw.local` | `Employee@2026` | Read-only personal schedule view. |
+
 ## Production Build
 
 ```bash
