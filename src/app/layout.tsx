@@ -14,6 +14,9 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className="min-h-screen bg-[#faf8f4] text-[#1e293b] antialiased">
+        <div className="border-b border-[#e5dfd3] bg-[#e0f2fe] px-4 py-1.5 text-center text-xs font-medium text-[#0369a1]">
+          Demo Project Preview &middot; Smart Roster Management System &middot; All schedules, teams, and credentials are sample demo data
+        </div>
         {children}
       </body>
     </html>
